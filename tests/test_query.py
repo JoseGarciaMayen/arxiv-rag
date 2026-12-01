@@ -163,3 +163,36 @@ class TestQueryWithContext:
         )
         assert retrieved == []
         client.chat.completions.create.assert_not_called()
+
+
+class TestStreamQuery:
+    def test_skips_chunks_without_choices_and_closes_stream(self, monkeypatch):
+        import app.query as q
+
+        chunk_empty = MagicMock(choices=[])
+        chunk_text = MagicMock(choices=[MagicMock(delta=MagicMock(content="hello"))])
+        chunk_none = MagicMock(choices=[MagicMock(delta=MagicMock(content=None))])
+
+        class FakeStream:
+            def __init__(self):
+                self.closed = False
+                self._items = iter([chunk_empty, chunk_text, chunk_none])
+
+            def __iter__(self):
+                return self._items
+
+            def close(self):
+                self.closed = True
+
+        fake_stream = FakeStream()
+        client = MagicMock()
+        client.chat.completions.create.return_value = fake_stream
+
+        monkeypatch.setattr(q, "rewrite_query", lambda question, history: question)
+        monkeypatch.setattr(q, "search_chunks", lambda question, engine: [_chunk(1)])
+        monkeypatch.setattr(q, "llm_client", client)
+
+        tokens = list(q.stream_query("question", MagicMock()))
+
+        assert tokens == ["hello"]
+        assert fake_stream.closed is True

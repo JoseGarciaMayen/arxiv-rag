@@ -112,24 +112,39 @@ def rewrite_query(question: str, history: list[dict]) -> str:
     return response.choices[0].message.content.strip()
 
 
+_NO_RESULTS_MESSAGE = (
+    "I couldn't find relevant information in the indexed papers for that question."
+)
+
+
+def _prepare_query(
+    question: str,
+    engine=None,
+    history: list[dict] | None = None,
+) -> tuple[list[dict] | None, list[dict]]:
+    if engine is None:
+        engine = create_engine(DB_URL)
+    prior = history or []
+    search_query = rewrite_query(question, prior)
+    chunks = search_chunks(search_query, engine)
+    if not chunks:
+        return None, []
+    messages = (
+        [{"role": "system", "content": build_system_message(chunks)}]
+        + prior
+        + [{"role": "user", "content": question}]
+    )
+    return messages, chunks
+
+
 def query_with_context(
     question: str,
     engine=None,
     history: list[dict] | None = None,
 ) -> tuple[str, list[dict]]:
-    if engine is None:
-        engine = create_engine(DB_URL)
-    search_query = rewrite_query(question, history or [])
-    chunks = search_chunks(search_query, engine)
-
-    if not chunks:
-        return "I couldn't find relevant information in the indexed papers for that question.", []
-
-    messages = (
-        [{"role": "system", "content": build_system_message(chunks)}]
-        + (history or [])
-        + [{"role": "user", "content": question}]
-    )
+    messages, chunks = _prepare_query(question, engine, history)
+    if messages is None:
+        return _NO_RESULTS_MESSAGE, []
 
     response = llm_client.chat.completions.create(
         model=LLM_MODEL,
@@ -147,20 +162,10 @@ def query(question: str, engine=None, history: list[dict] | None = None) -> str:
 
 
 def stream_query(question: str, engine=None, history: list[dict] | None = None):
-    if engine is None:
-        engine = create_engine(DB_URL)
-    search_query = rewrite_query(question, history or [])
-    chunks = search_chunks(search_query, engine)
-
-    if not chunks:
-        yield "I couldn't find relevant information in the indexed papers for that question."
+    messages, _ = _prepare_query(question, engine, history)
+    if messages is None:
+        yield _NO_RESULTS_MESSAGE
         return
-
-    messages = (
-        [{"role": "system", "content": build_system_message(chunks)}]
-        + (history or [])
-        + [{"role": "user", "content": question}]
-    )
 
     stream = llm_client.chat.completions.create(
         model=LLM_MODEL,
@@ -168,10 +173,17 @@ def stream_query(question: str, engine=None, history: list[dict] | None = None):
         temperature=0.2,
         stream=True,
     )
-    for chunk in stream:
-        content = chunk.choices[0].delta.content
-        if content:
-            yield content
+    try:
+        for chunk in stream:
+            if not chunk.choices:
+                continue
+            content = chunk.choices[0].delta.content
+            if content:
+                yield content
+    finally:
+        close = getattr(stream, "close", None)
+        if callable(close):
+            close()
 
 
 if __name__ == "__main__":

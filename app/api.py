@@ -123,10 +123,16 @@ async def query_stream(request: Request, body: QueryRequest):
 
     history_dicts = [m.model_dump() for m in body.history]
 
-    def generate():
-        for token in stream_query(body.question, engine, history_dicts):
-            yield f"data: {json.dumps({'content': token})}\n\n"
-        yield "data: [DONE]\n\n"
+    async def generate():
+        stream = stream_query(body.question, engine, history_dicts)
+        try:
+            for token in stream:
+                if await request.is_disconnected():
+                    return
+                yield f"data: {json.dumps({'content': token})}\n\n"
+            yield "data: [DONE]\n\n"
+        finally:
+            stream.close()
 
     return StreamingResponse(generate(), media_type="text/event-stream")
 
