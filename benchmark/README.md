@@ -39,7 +39,9 @@ uv run python scripts/run_retrieval_benchmark.py \
 ```
 
 The runner compares PostgreSQL FTS (`ts_rank`), local Okapi BM25, dense vector
-retrieval, dense+FTS RRF, and dense+BM25 RRF using the same questions. BM25 is
+retrieval, dense+FTS RRF, and dense+BM25 RRF using the same questions. By default
+it also runs the `*_rerank` variants (`cross-encoder/ms-marco-MiniLM-L-6-v2`) and
+records per-query p50/p95 latency; pass `--no-reranker` to skip reranking. BM25 is
 implemented locally over the frozen JSONL corpus with `k1=1.5`, `b=0.75`; it is
 not PostgreSQL FTS. It reports macro Recall@5/10/20,
 MRR, and nDCG@5/10/20. Results include the corpus and question-file hashes.

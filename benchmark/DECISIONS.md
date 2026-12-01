@@ -33,6 +33,10 @@ per-question ranked chunk IDs and scores.
 - Compare raw FTS, raw dense retrieval, and RRF fusion with the same query set,
   corpus, candidate depth, and local PostgreSQL/pgvector instance. Do not mix
   reranking into this comparison; test it as a separate stage later.
+- Evaluate cross-encoder reranking (`cross-encoder/ms-marco-MiniLM-L-6-v2`,
+  matching production) as a separate stage over the top-20 candidates of each
+  base method. Because the candidate set is unchanged, Recall@20 cannot improve;
+  judge reranking by MRR, nDCG@5/10, Recall@5, and p50/p95 per-query latency.
 - FTS means PostgreSQL `websearch_to_tsquery('english')` ordered by `ts_rank`;
   it is not BM25. Dense retrieval uses `all-MiniLM-L6-v2` and cosine distance.
 - BM25 uses the standard Okapi saturation/length-normalization formula
