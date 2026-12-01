@@ -1,11 +1,12 @@
 import json
 import os
 import tempfile
+from typing import Literal
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
@@ -30,9 +31,33 @@ if not db_url:
 engine = create_engine(db_url)
 
 
+MAX_HISTORY_MESSAGES = 20
+MAX_MESSAGE_CHARS = 4000
+MAX_HISTORY_CHARS = 12000
+
+
+class HistoryMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(..., min_length=1, max_length=MAX_MESSAGE_CHARS)
+
+    @field_validator("content")
+    @classmethod
+    def content_must_not_be_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Message content cannot be blank")
+        return value
+
+
 class QueryRequest(BaseModel):
-    question: str
-    history: list[dict] = []
+    question: str = Field(..., max_length=MAX_MESSAGE_CHARS)
+    history: list[HistoryMessage] = Field(default_factory=list, max_length=MAX_HISTORY_MESSAGES)
+
+    @field_validator("history")
+    @classmethod
+    def history_total_chars_within_limit(cls, value: list[HistoryMessage]) -> list[HistoryMessage]:
+        if sum(len(m.content) for m in value) > MAX_HISTORY_CHARS:
+            raise ValueError(f"Total history length exceeds {MAX_HISTORY_CHARS} characters")
+        return value
 
 
 class QueryResponse(BaseModel):
@@ -85,7 +110,8 @@ async def query_endpoint(request: Request, body: QueryRequest):
     if not body.question.strip():
         raise HTTPException(status_code=400, detail="Question can't be empty")
 
-    answer = query(body.question, engine, body.history)
+    history_dicts = [m.model_dump() for m in body.history]
+    answer = query(body.question, engine, history_dicts)
     return QueryResponse(answer=answer)
 
 
@@ -95,8 +121,10 @@ async def query_stream(request: Request, body: QueryRequest):
     if not body.question.strip():
         raise HTTPException(status_code=400, detail="Question can't be empty")
 
+    history_dicts = [m.model_dump() for m in body.history]
+
     def generate():
-        for token in stream_query(body.question, engine, body.history):
+        for token in stream_query(body.question, engine, history_dicts):
             yield f"data: {json.dumps({'content': token})}\n\n"
         yield "data: [DONE]\n\n"
 

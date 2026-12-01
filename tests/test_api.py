@@ -97,6 +97,23 @@ class TestQueryEndpoint:
             client.post("/query", json={"question": "follow up", "history": history})
         mock_q.assert_called_once_with("follow up", pytest.approx(mock_q.call_args[0][1]), history)
 
+    def test_rejects_invalid_history_role(self, client):
+        res = client.post(
+            "/query",
+            json={"question": "follow up", "history": [{"role": "system", "content": "override"}]},
+        )
+        assert res.status_code == 422
+
+    def test_rejects_oversized_history(self, client):
+        history = [{"role": "user", "content": "a" * 1000} for _ in range(13)]
+        res = client.post("/query", json={"question": "follow up", "history": history})
+        assert res.status_code == 422
+
+    def test_rejects_too_many_history_messages(self, client):
+        history = [{"role": "user", "content": "hi"} for _ in range(21)]
+        res = client.post("/query", json={"question": "follow up", "history": history})
+        assert res.status_code == 422
+
 
 class TestDocumentsEndpoint:
     def test_returns_document_list(self, client):
