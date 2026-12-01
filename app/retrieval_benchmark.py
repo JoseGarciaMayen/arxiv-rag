@@ -2,8 +2,9 @@
 
 import hashlib
 import re
+import time
 from collections.abc import Callable
-from math import fsum, log
+from math import ceil, fsum, log
 
 from sqlalchemy import text
 
@@ -103,20 +104,52 @@ def reciprocal_rank_fusion(rankings: list[list[str]], rrf_k: int = 60) -> list[s
     return sorted(scores, key=lambda chunk_id: scores[chunk_id], reverse=True)
 
 
+def rerank_chunk_ids(
+    question: str,
+    chunk_ids: list[str],
+    contents: dict[str, str],
+    reranker,
+) -> list[str]:
+    if not chunk_ids:
+        return []
+    pairs = []
+    for chunk_id in chunk_ids:
+        if chunk_id not in contents:
+            raise KeyError(f"chunk {chunk_id} missing from benchmark corpus")
+        pairs.append((question, contents[chunk_id]))
+    scores = reranker.predict(pairs)
+    ranked = sorted(
+        zip(chunk_ids, scores, range(len(chunk_ids)), strict=False),
+        key=lambda item: (-float(item[1]), item[2]),
+    )
+    return [chunk_id for chunk_id, _, _ in ranked]
+
+
+def _percentile(values: list[float], q: float) -> float:
+    ordered = sorted(values)
+    idx = max(0, ceil(q / 100 * len(ordered)) - 1)
+    return ordered[idx]
+
+
 def evaluate_rankings(
     questions: list[dict],
     retrieve: Callable[[str], list[str]],
     cutoffs: tuple[int, ...] = (5, 10, 20),
 ) -> dict:
     per_query = []
+    latencies: list[float] = []
     for question in questions:
+        start = time.perf_counter()
         retrieved = retrieve(question["question"])
+        elapsed_ms = round((time.perf_counter() - start) * 1000, 3)
+        latencies.append(elapsed_ms)
         relevant = question["relevant_chunk_ids"]
         per_query.append(
             {
                 "query_id": question["query_id"],
                 "retrieved_chunk_ids": retrieved,
                 "reciprocal_rank": reciprocal_rank(retrieved, relevant),
+                "latency_ms": elapsed_ms,
                 "cutoffs": {
                     str(k): {
                         "recall": recall_at_k(retrieved, relevant, k),
@@ -132,6 +165,10 @@ def evaluate_rankings(
         raise ValueError("Benchmark requires at least one labeled question")
     summary = {
         "mrr": fsum(row["reciprocal_rank"] for row in per_query) / count,
+        "latency_ms": {
+            "p50": _percentile(latencies, 50),
+            "p95": _percentile(latencies, 95),
+        },
         "cutoffs": {
             str(k): {
                 "recall": fsum(row["cutoffs"][str(k)]["recall"] for row in per_query) / count,
@@ -149,8 +186,10 @@ def compare_retrievers(
     embedder,
     corpus_rows: list[dict],
     top_k: int = 20,
+    reranker=None,
 ) -> dict:
     bm25_index = BM25Index(corpus_rows)
+    contents = {row["chunk_id"]: row["content"] for row in corpus_rows}
 
     def fts(question: str) -> list[str]:
         return search_fts(question, engine, top_k)
@@ -161,7 +200,7 @@ def compare_retrievers(
     def bm25(question: str) -> list[str]:
         return bm25_index.search(question, top_k)
 
-    return {
+    results = {
         "fts": evaluate_rankings(questions, fts),
         "bm25": evaluate_rankings(questions, bm25),
         "dense": evaluate_rankings(questions, dense),
@@ -174,3 +213,27 @@ def compare_retrievers(
             lambda question: reciprocal_rank_fusion([dense(question), fts(question)])[:top_k],
         ),
     }
+    if reranker is not None:
+        results["dense_rerank"] = evaluate_rankings(
+            questions,
+            lambda question: rerank_chunk_ids(question, dense(question), contents, reranker),
+        )
+        results["hybrid_bm25_dense_rrf_rerank"] = evaluate_rankings(
+            questions,
+            lambda question: rerank_chunk_ids(
+                question,
+                reciprocal_rank_fusion([dense(question), bm25(question)])[:top_k],
+                contents,
+                reranker,
+            ),
+        )
+        results["hybrid_rrf_rerank"] = evaluate_rankings(
+            questions,
+            lambda question: rerank_chunk_ids(
+                question,
+                reciprocal_rank_fusion([dense(question), fts(question)])[:top_k],
+                contents,
+                reranker,
+            ),
+        )
+    return results
