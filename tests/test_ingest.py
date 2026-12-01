@@ -1,4 +1,9 @@
-from app.ingest import chunk_text, clean_text, is_valid_chunk
+from unittest.mock import MagicMock
+
+import numpy as np
+import pytest
+
+from app.ingest import chunk_text, clean_text, embed_and_store, is_valid_chunk
 
 
 class TestCleanText:
@@ -92,3 +97,34 @@ class TestChunkText:
         chunks = chunk_text(text)
         # Each chunk should respect the 1500-char limit (with some tolerance for overlap)
         assert all(len(c) <= 1600 for c in chunks)
+
+
+class TestEmbedAndStore:
+    def test_replaces_document_inside_transaction(self):
+        from app.models import EMBED_MODEL
+
+        EMBED_MODEL.encode.return_value = np.array([[0.1] * 384])
+        engine = MagicMock()
+        conn = engine.begin.return_value.__enter__.return_value
+
+        stored = embed_and_store([TestIsValidChunk.VALID], source="paper.pdf", engine=engine)
+
+        assert stored == 1
+        engine.begin.assert_called_once()
+        assert conn.execute.call_count == 2
+        assert "DELETE FROM chunks" in str(conn.execute.call_args_list[0].args[0])
+        assert "INSERT INTO chunks" in str(conn.execute.call_args_list[1].args[0])
+
+    def test_encode_failure_does_not_open_transaction(self):
+        from app.models import EMBED_MODEL
+
+        EMBED_MODEL.encode.side_effect = RuntimeError("embedding failed")
+        engine = MagicMock()
+
+        try:
+            with pytest.raises(RuntimeError, match="embedding failed"):
+                embed_and_store([TestIsValidChunk.VALID], source="paper.pdf", engine=engine)
+        finally:
+            EMBED_MODEL.encode.side_effect = None
+
+        engine.begin.assert_not_called()

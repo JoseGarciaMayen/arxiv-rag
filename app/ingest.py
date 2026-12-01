@@ -144,17 +144,20 @@ def embed_and_store(chunks: list[str], source: str, engine) -> int:
         engine = create_engine(DB_URL)
     clean_source = source.replace("\x00", "")
     valid_chunks = [c for c in chunks if is_valid_chunk(c)]
-    embeddings = EMBED_MODEL.encode(valid_chunks, show_progress_bar=True)
-    rows = [
-        {
-            "source": clean_source,
-            "content": chunk.replace("\x00", ""),
-            "embedding": str(embedding.tolist()),
-        }
-        for chunk, embedding in zip(valid_chunks, embeddings, strict=False)
-    ]
-    with engine.connect() as conn:
-        # Re-ingesting the same source replaces its chunks instead of duplicating them
+    rows = []
+    if valid_chunks:
+        embeddings = EMBED_MODEL.encode(valid_chunks, show_progress_bar=True)
+        rows = [
+            {
+                "source": clean_source,
+                "content": chunk.replace("\x00", ""),
+                "embedding": str(embedding.tolist()),
+            }
+            for chunk, embedding in zip(valid_chunks, embeddings, strict=False)
+        ]
+
+    # Prepare embeddings before opening the transaction so a failure never drops old chunks.
+    with engine.begin() as conn:
         conn.execute(
             text("DELETE FROM chunks WHERE source = :source"),
             {"source": clean_source},
@@ -167,7 +170,6 @@ def embed_and_store(chunks: list[str], source: str, engine) -> int:
                 ),
                 rows,
             )
-        conn.commit()
     return len(rows)
 
 
