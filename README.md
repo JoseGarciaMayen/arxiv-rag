@@ -86,7 +86,7 @@ Each search returns its own ranked list of 20 candidates. RRF merges them by sco
 
 **3. Cross-encoder reranking**
 
-The top-20 fused candidates are re-scored by a cross-encoder model (`ms-marco-MiniLM-L-12-v2`). Unlike the embedding model, which encodes the question and each chunk independently, the cross-encoder reads them together, letting it reason about how well a specific passage actually answers the specific question. This is slower but significantly more accurate, which is why it is only applied to the small set of candidates that survived the previous stages. The top-5 go to the LLM.
+The top-20 fused candidates are re-scored by a cross-encoder model (`ms-marco-MiniLM-L-6-v2`). Unlike the embedding model, which encodes the question and each chunk independently, the cross-encoder reads them together, letting it reason about how well a specific passage actually answers the specific question. This is slower but significantly more accurate, which is why it is only applied to the small set of candidates that survived the previous stages. The top-5 go to the LLM.
 
 **Query rewriting**
 
@@ -176,8 +176,8 @@ On the free tiers the Space sleeps after inactivity and Supabase pauses after a 
 |---|---|---|
 | Vector store | pgvector | FAISS doesn't persist between restarts and doesn't scale to multiple users. Pinecone is a paid external service. pgvector runs inside PostgreSQL, which is already needed for metadata: no extra infrastructure, and the query/hybrid search stays in one place |
 | Embeddings | all-MiniLM-L6-v2 | Free, runs fully local, 384 dims sufficient for academic text. `allenai-specter` would be more domain-specific but requires significantly more resources |
-| Reranker | ms-marco-MiniLM-L-12-v2 | Cross-encoder trained on MS MARCO passage ranking, runs locally, meaningfully improves relevance over cosine similarity alone |
-| LLM | Groq + LLaMA 3.1 8B | Free tier with generous limits, very fast inference. The prompt is decoupled from the model: easy to swap |
+| Reranker | ms-marco-MiniLM-L-6-v2 | Cross-encoder trained on MS MARCO passage ranking, runs locally, meaningfully improves relevance over cosine similarity alone |
+| LLM | Groq + qwen/qwen3.8-27b | Default provider/model (configurable via `LLM_PROVIDER` / `GROQ_MODEL` / `DEEPSEEK_MODEL`). The prompt is decoupled from the model: easy to swap |
 | PDF parsing | PyMuPDF | More reliable than pypdf for academic papers with columns, figures, and tables; pypdf was previously used and it fails on some complex layouts |
 | Backend | FastAPI | Async, typed, auto-generates Swagger UI at `/docs` |
 | Frontend | React + Vite + TypeScript + Tailwind | Served via nginx in Docker: nginx also proxies `/api/*` to FastAPI since the browser can't reach the internal Docker network directly |
