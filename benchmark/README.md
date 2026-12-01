@@ -56,3 +56,20 @@ retrieval, answer-quality, robustness, and operational metrics.
 
 The first run on the pre-deduplication 30-question set is retained as a
 historical baseline in `benchmark/experiments/`.
+
+## Generation comparison (`Groq` vs `DeepSeek`)
+
+To compare answer generation with frozen top-5 `hybrid_rrf_rerank` contexts
+against the local benchmark PostgreSQL:
+
+```bash
+uv run python scripts/run_generation_benchmark.py \
+  --database-url postgresql://rag:rag@localhost:5432/arxiv \
+  --hypothesis "With identical frozen contexts, the two providers differ in groundedness and answer relevance more than in latency" \
+  --rationale "Retrieval is now measured; the generator choice must be justified with controlled, context-fixed evidence" \
+  --output benchmark/experiments/<unique-run-name>.json
+```
+
+Unlike the retrieval benchmark, this script loads `.env` for `GROQ_API_KEY` /
+`GROQ_MODEL` and `DEEPSEEK_API_KEY` / `DEEPSEEK_MODEL`, calls both APIs (both
+to generate and to cross-judge), and incurs API usage/cost.

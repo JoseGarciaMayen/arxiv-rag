@@ -60,3 +60,19 @@ per-question ranked chunk IDs and scores.
 - The reported hybrid result must be judged against dense retrieval, not only
   FTS; fusion is useful only if it provides a repeatable improvement without
   unacceptable latency or complexity.
+
+## Generation comparison decisions
+
+- Keep retrieval frozen to the same top-5 `hybrid_rrf_rerank` context for every
+  question so differences between providers are attributable solely to the
+  generator.
+- Keep the production prompt (`app.query.build_system_message`) and temperature
+  (`0.2`) unchanged.
+- Use cross-judging: the primary judgment for each answer comes from the other
+  provider, because LLM judges exhibit self-preference and noise. Judge scores
+  are not ground truth; manually audit a sample, especially disagreements.
+- Because the benchmark does not yet have human-written reference answers, this
+  stage measures context support, answer relevance, and abstention rather than
+  end-to-end correctness.
+- Citation checks only verify whether source filenames (or stems) appear in the
+  answer, not whether the cited passage actually supports the claim.
