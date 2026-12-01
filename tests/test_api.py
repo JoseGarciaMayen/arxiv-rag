@@ -58,10 +58,26 @@ class TestUploadEndpoint:
         ):
             res = client.post(
                 "/upload",
-                files={"file": ("bad.pdf", b"not a pdf", "application/pdf")},
+                files={"file": ("bad.pdf", b"%PDF-1.4 corrupted", "application/pdf")},
             )
         assert res.status_code == 422
         assert "Cannot read PDF" in res.json()["detail"]
+
+    def test_rejects_non_pdf_magic_bytes(self, client):
+        res = client.post(
+            "/upload",
+            files={"file": ("fake.pdf", b"not a pdf", "application/pdf")},
+        )
+        assert res.status_code == 400
+        assert "pdf" in res.json()["detail"].lower()
+
+    def test_rejects_oversized_upload(self, client, monkeypatch):
+        monkeypatch.setattr("app.api.MAX_UPLOAD_BYTES", 100)
+        res = client.post(
+            "/upload",
+            files={"file": ("big.pdf", b"%PDF-1.4 " + b"x" * 200, "application/pdf")},
+        )
+        assert res.status_code == 413
 
 
 class TestQueryEndpoint:

@@ -16,6 +16,9 @@ from app.query import query, stream_query
 
 load_dotenv()
 
+MAX_UPLOAD_BYTES = int(os.getenv("MAX_UPLOAD_BYTES", 50 * 1024 * 1024))
+UPLOAD_CHUNK_SIZE = 1024 * 1024
+
 limiter = Limiter(key_func=get_remote_address)
 app = FastAPI(title="ArXiv RAG API")
 app.state.limiter = limiter
@@ -44,23 +47,34 @@ async def startup():
 @app.post("/upload")
 @limiter.limit("10/minute")
 async def upload_pdf(request: Request, file: UploadFile = File(...)):
-    if not file.filename.endswith(".pdf"):
+    if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only accepts pdf")
 
-    content = await file.read()
-
-    with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tmp:
-        tmp.write(content)
-        tmp_path = tmp.name
-
+    total_bytes = 0
+    header = b""
+    tmp_path = ""
     try:
+        with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tmp:
+            tmp_path = tmp.name
+            while chunk := await file.read(UPLOAD_CHUNK_SIZE):
+                if len(header) < 5:
+                    header += chunk[: 5 - len(header)]
+                total_bytes += len(chunk)
+                if total_bytes > MAX_UPLOAD_BYTES:
+                    raise HTTPException(status_code=413, detail="File too large")
+                tmp.write(chunk)
+
+        if not header.startswith(b"%PDF-"):
+            raise HTTPException(status_code=400, detail="Invalid PDF file")
+
         raw_text = extract_text(tmp_path)
         chunks = chunk_text(clean_text(raw_text))
         stored = embed_and_store(chunks, source=file.filename, engine=engine)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
     finally:
-        os.remove(tmp_path)
+        if tmp_path and os.path.exists(tmp_path):
+            os.remove(tmp_path)
 
     return {"message": "Ingest completed", "chunks": stored}
 
