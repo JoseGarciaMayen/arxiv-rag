@@ -30,6 +30,19 @@ def main() -> None:
     parser.add_argument("--hypothesis", required=True, help="What this run is testing")
     parser.add_argument("--rationale", required=True, help="Why this comparison is useful")
     parser.add_argument("--output", type=Path, help="Write JSON results here instead of stdout")
+    parser.add_argument(
+        "--reranker-model",
+        default="cross-encoder/ms-marco-MiniLM-L-6-v2",
+        help=(
+            "Cross-encoder model to rerank top-k candidates "
+            "(default: cross-encoder/ms-marco-MiniLM-L-6-v2)"
+        ),
+    )
+    parser.add_argument(
+        "--no-reranker",
+        action="store_true",
+        help="Skip the cross-encoder reranking stage",
+    )
     args = parser.parse_args()
     if args.top_k < 20:
         parser.error("--top-k must be at least 20 (the largest metric cutoff)")
@@ -61,13 +74,19 @@ def main() -> None:
     if args.output and args.output.exists():
         parser.error(f"{args.output} already exists; use a new output filename to preserve history")
 
-    from sentence_transformers import SentenceTransformer
+    from sentence_transformers import CrossEncoder, SentenceTransformer
 
     embedder = SentenceTransformer("all-MiniLM-L6-v2")
+    embedder.encode("warmup")
+    reranker = None if args.no_reranker else CrossEncoder(args.reranker_model)
+    if reranker is not None:
+        reranker.predict([("warmup", "warmup")])
 
     engine = create_engine(database_url)
     try:
-        results = compare_retrievers(questions, engine, embedder, corpus_rows, args.top_k)
+        results = compare_retrievers(
+            questions, engine, embedder, corpus_rows, args.top_k, reranker=reranker
+        )
     finally:
         engine.dispose()
 
@@ -90,7 +109,12 @@ def main() -> None:
             "bm25": "Okapi BM25 (k1=1.5, b=0.75; local implementation over corpus.jsonl)",
             "dense_distance": "cosine",
             "hybrid": "reciprocal rank fusion (k=60)",
-            "reranker": None,
+            "reranker": None if args.no_reranker else args.reranker_model,
+            "rerank_input_depth": args.top_k,
+            "latency": (
+                "wall-clock ms per query on local CPU, "
+                "includes DB round trips and first-stage retrieval"
+            ),
             "metric_cutoffs": [5, 10, 20],
         },
         "methods": results,
