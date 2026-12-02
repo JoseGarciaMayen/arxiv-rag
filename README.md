@@ -98,16 +98,16 @@ Before retrieval runs, the user's question is rewritten using the conversation h
 
 Evaluated on a versioned 50-question pilot benchmark across 11 deduplicated papers (228 chunks; see [benchmark/README.md](benchmark/README.md) and [benchmark/DECISIONS.md](benchmark/DECISIONS.md) for protocol and caveats):
 
-### Retrieval & Reranking (`2026-12-01-rerank-50q.json`)
+### Retrieval & Reranking (`2026-12-02-rerank-50q-pooled.json`)
 
 | Method | MRR | nDCG@5 | Recall@5 | Latency p50 |
 |---|---:|---:|---:|---:|
-| PostgreSQL FTS (`ts_rank`, legacy) | 0.040 | 0.040 | 0.040 | 0.7 ms |
-| Okapi BM25 | 0.584 | 0.604 | 0.737 | 2.7 ms |
-| Dense (`all-MiniLM-L6-v2`) | 0.538 | 0.550 | 0.673 | 7.6 ms |
-| Hybrid BM25 + Dense (RRF) | 0.621 | 0.603 | 0.683 | 12.0 ms |
-| Dense + Cross-Encoder Rerank | 0.758 | 0.757 | 0.823 | 1024.4 ms |
-| **Hybrid BM25 + Dense + Rerank (prod)** | **0.768** | **0.768** | **0.843** | 1198.4 ms |
+| PostgreSQL FTS (`ts_rank`, legacy) | 0.040 | 0.017 | 0.012 | 0.7 ms |
+| Okapi BM25 | 0.874 | 0.766 | 0.796 | 2.7 ms |
+| Dense (`all-MiniLM-L6-v2`) | 0.747 | 0.607 | 0.634 | 7.6 ms |
+| Hybrid BM25 + Dense (RRF) | 0.859 | 0.730 | 0.739 | 12.0 ms |
+| Dense + Cross-Encoder Rerank | 0.877 | 0.772 | 0.780 | 1024.4 ms |
+| **Hybrid BM25 + Dense + Rerank (prod)** | **0.897** | **0.795** | **0.804** | 1198.4 ms |
 
 ### Answer Generation (`2026-12-01-generation-groq-vs-deepseek-50q.json`)
 
