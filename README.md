@@ -125,7 +125,7 @@ cd arxiv-rag
 ./setup.sh
 ```
 
-`setup.sh` asks which chat provider to use (`groq` or `deepseek`) and for the corresponding API credentials, then builds the images and starts everything. Groq remains the default. For DeepSeek, enter the exact model ID enabled for your API account; requests use the OpenAI-compatible API at `https://api.deepseek.com`.
+`setup.sh` asks which chat provider to use (`deepseek` recommended for reliability/latency, or `groq` as the free-tier default) and for the corresponding API credentials, then builds the images and starts everything. For DeepSeek, enter the exact model ID enabled for your API account; requests use the OpenAI-compatible API at `https://api.deepseek.com`.
 
 You can also configure `.env` directly with `LLM_PROVIDER`, `GROQ_API_KEY` / `GROQ_MODEL`, or `DEEPSEEK_API_KEY` / `DEEPSEEK_MODEL`. `LLM_PROVIDER` selects the provider for query rewriting, answer generation, and the RAGAS evaluation judge.
 

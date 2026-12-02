@@ -12,7 +12,7 @@ from pathlib import Path
 
 env_path = Path(".env")
 lines = env_path.read_text().splitlines()
-provider = input("Chat provider [groq/deepseek] (groq): ").strip().lower() or "groq"
+provider = input("Chat provider [deepseek/groq] (deepseek recommended, groq default): ").strip().lower() or "groq"
 
 if provider == "groq":
     values = {
