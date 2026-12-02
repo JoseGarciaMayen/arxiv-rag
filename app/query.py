@@ -5,6 +5,7 @@ from sqlalchemy import create_engine, text
 
 from app.llm_client import create_llm_client, settings_from_env
 from app.models import EMBED_MODEL, RERANK_MODEL
+from app.retrieval_benchmark import BM25Index
 
 load_dotenv()
 DB_URL = os.getenv("DATABASE_URL")
@@ -43,6 +44,17 @@ def search_chunks_fts(question: str, engine, top_k: int = 20) -> list[dict]:
         return [{"id": row[0], "content": row[1], "source": row[2]} for row in result]
 
 
+def search_chunks_bm25(question: str, engine, top_k: int = 20) -> list[dict]:
+    with engine.connect() as conn:
+        rows = conn.execute(text("SELECT id, content, source FROM chunks")).fetchall()
+    if not rows:
+        return []
+    by_id = {str(row[0]): {"id": row[0], "content": row[1], "source": row[2]} for row in rows}
+    corpus_rows = [{"chunk_id": cid, "content": doc["content"]} for cid, doc in by_id.items()]
+    ranked_ids = BM25Index(corpus_rows).search(question, top_k)
+    return [by_id[cid] for cid in ranked_ids]
+
+
 def reciprocal_rank_fusion(rankings: list[list[dict]], k: int = 60) -> list[dict]:
     scores: dict[int, float] = {}
     docs: dict[int, dict] = {}
@@ -68,8 +80,8 @@ def rerank(question: str, chunks: list[dict]) -> list[dict]:
 
 def search_chunks(question: str, engine, top_k: int = 5) -> list[dict]:
     dense = search_chunks_dense(question, engine, top_k=20)
-    fts = search_chunks_fts(question, engine, top_k=20)
-    candidates = reciprocal_rank_fusion([dense, fts])[:20]
+    bm25 = search_chunks_bm25(question, engine, top_k=20)
+    candidates = reciprocal_rank_fusion([dense, bm25])[:20]
     return rerank(question, candidates)[:top_k]
 
 

@@ -8,6 +8,8 @@ from app.query import (
     reciprocal_rank_fusion,
     rerank,
     rewrite_query,
+    search_chunks,
+    search_chunks_bm25,
     search_chunks_fts,
 )
 
@@ -93,6 +95,38 @@ class TestFullTextSearch:
         assert "websearch_to_tsquery" in statement
         assert "ts_rank" in statement
         assert result == [{"id": 7, "content": "chunk", "source": "paper.pdf"}]
+
+
+class TestBM25Search:
+    def test_ranks_matching_chunk_and_handles_empty_table(self):
+        engine = MagicMock()
+        connection = engine.connect.return_value.__enter__.return_value
+        connection.execute.return_value.fetchall.return_value = [
+            (1, "Adam optimization estimates moments.", "adam.pdf"),
+            (2, "HNSW builds hierarchical navigable small world layers.", "hnsw.pdf"),
+        ]
+
+        result = search_chunks_bm25("hierarchical HNSW layers", engine, top_k=5)
+        assert [c["id"] for c in result] == [2]
+
+        connection.execute.return_value.fetchall.return_value = []
+        assert search_chunks_bm25("anything", engine, top_k=5) == []
+
+    def test_search_chunks_fuses_dense_and_bm25(self, monkeypatch):
+        import app.query as q
+
+        dense_mock = MagicMock(return_value=[_chunk(1)])
+        bm25_mock = MagicMock(return_value=[_chunk(2)])
+        rerank_mock = MagicMock(return_value=[_chunk(2), _chunk(1)])
+        monkeypatch.setattr(q, "search_chunks_dense", dense_mock)
+        monkeypatch.setattr(q, "search_chunks_bm25", bm25_mock)
+        monkeypatch.setattr(q, "rerank", rerank_mock)
+
+        result = search_chunks("test question", MagicMock(), top_k=1)
+
+        dense_mock.assert_called_once()
+        bm25_mock.assert_called_once()
+        assert result == [_chunk(2)]
 
 
 class TestRewriteQuery:
