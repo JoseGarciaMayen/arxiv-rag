@@ -59,13 +59,13 @@ User Question
       ↓
 Query Rewriting (configured LLM provider)
       ↓
-      ├─► Plain text ─────────► PostgreSQL FTS (ts_rank) ─┐
-      │                                                  ├─► RRF Fusion (top-20)
-      └─► Embedding ──────────► Vector Search (pgvector)─┘
-                                                                    ↓
-                                                        Cross-Encoder Reranking (top-5)
-                                                                    ↓
-                                                   Configured LLM provider → Answer
+      ├─► Plain text ─────────► Okapi BM25 (k1=1.5, b=0.75) ─┐
+      │                                                       ├─► RRF Fusion (top-20)
+      └─► Embedding ──────────► Vector Search (pgvector)──────┘
+                                                                      ↓
+                                                          Cross-Encoder Reranking (top-5)
+                                                                      ↓
+                                                     Configured LLM provider → Answer
 ```
 
 Most RAG systems stop at the embedding search step, convert the question to a vector, find similar chunks, send them to the LLM. This works reasonably well but has a key weakness: embedding models compress meaning into a fixed-size vector, which loses information. A question about "model training instability" might not match a chunk that discusses "gradient explosion" even though they're the same concept.
@@ -75,7 +75,7 @@ This system addresses that with a three-stage retrieval pipeline:
 **1. Hybrid retrieval**
 
 The question is searched two ways simultaneously:
-- **Keyword search (PostgreSQL FTS)**: `websearch_to_tsquery` matches terms and `ts_rank` orders them. It is PostgreSQL full-text search, not BM25; it can help with specific terminology, model names, and author names.
+- **Keyword search (Okapi BM25)**: tokenizes terms with standard saturation and length normalization (`k1=1.5`, `b=0.75`) to match exact terminology, model names, and author names. (Replaced PostgreSQL FTS `websearch_to_tsquery`, which scored MRR `0.04` on natural-language questions.)
 - **Semantic search**: the question is converted to an embedding (a numerical representation of its meaning) and compared against all stored chunk embeddings. Great for conceptual matches even when the wording differs.
 
 Neither approach is strictly better, they catch different things. Running both maximises recall.
@@ -96,21 +96,36 @@ Before retrieval runs, the user's question is rewritten using the conversation h
 
 ## Evaluation
 
-Evaluated with [RAGAS](https://github.com/explodinggradients/ragas):
+Evaluated on a versioned 50-question pilot benchmark across 11 deduplicated papers (228 chunks; see [benchmark/README.md](benchmark/README.md) and [benchmark/DECISIONS.md](benchmark/DECISIONS.md) for protocol and caveats):
 
-| Pipeline | answer_relevancy |
-|---|---|
-| Embeddings only (baseline) | 0.60 - 0.70 |
-| **Hybrid search + RRF + reranking** | **0.85 – 0.95** |
+### Retrieval & Reranking (`2026-12-01-rerank-50q.json`)
 
-The score varies slightly between runs depending on the questions used. The improvement over the baseline reflects the gains from combining keyword and semantic search, and from the cross-encoder surfacing genuinely relevant passages instead of just semantically similar ones.
+| Method | MRR | nDCG@5 | Recall@5 | Latency p50 |
+|---|---:|---:|---:|---:|
+| PostgreSQL FTS (`ts_rank`, legacy) | 0.040 | 0.040 | 0.040 | 0.7 ms |
+| Okapi BM25 | 0.584 | 0.604 | 0.737 | 2.7 ms |
+| Dense (`all-MiniLM-L6-v2`) | 0.538 | 0.550 | 0.673 | 7.6 ms |
+| Hybrid BM25 + Dense (RRF) | 0.621 | 0.603 | 0.683 | 12.0 ms |
+| Dense + Cross-Encoder Rerank | 0.758 | 0.757 | 0.823 | 1024.4 ms |
+| **Hybrid BM25 + Dense + Rerank (prod)** | **0.768** | **0.768** | **0.843** | 1198.4 ms |
+
+### Answer Generation (`2026-12-01-generation-groq-vs-deepseek-50q.json`)
+
+Measured with frozen top-5 retrieved contexts (`temperature=0.2`) and cross-provider LLM judging:
+
+| Provider (`model`) | Context-supported (cross-judge) | Answers question | Cites context | Latency p50 | Errors |
+|---|---:|---:|---:|---:|---:|
+| **DeepSeek** (`deepseek-flash`) | **100.0%** (28/28) | **98.2%** | **96.0%** | **2.26 s** | **0/50** |
+| **Groq** (`qwen/qwen3.8-27b`) | 90.9% (33/33) | 95.5% | 90.9% | 14.28 s | 17/50 (`RateLimitError`) |
+
+*Note: Groq also hit 22/50 rate-limit failures when acting as cross-judge, so LLM-judge scores are pilot indicators rather than ground truth.*
 
 ```bash
-# Run evaluation (~3 min: sequential to respect Groq free tier limits)
-uv run python -m app.evaluate
+# Run retrieval benchmark (requires local benchmark DB)
+uv run python scripts/run_retrieval_benchmark.py --database-url postgresql://rag:rag@localhost:5432/arxiv --hypothesis "..." --rationale "..."
 
-# Custom questions
-uv run python -m app.evaluate "What is YOLO?" "How does attention work?"
+# Run RAGAS evaluation
+uv run python -m app.evaluate
 ```
 
 ---
