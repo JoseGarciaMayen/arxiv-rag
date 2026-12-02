@@ -3,7 +3,6 @@
 import json
 import re
 from math import fsum
-from pathlib import Path
 
 from app.retrieval_benchmark import _percentile
 
@@ -35,9 +34,7 @@ def strip_think(text: str) -> tuple[str, bool]:
 
 
 def _source_mentions(answer_lower: str, source: str) -> bool:
-    full = source.lower()
-    stem = Path(source).stem.lower()
-    return full in answer_lower or (bool(stem) and stem in answer_lower)
+    return source.lower() in answer_lower
 
 
 def citation_flags(

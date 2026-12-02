@@ -27,15 +27,17 @@ class TestStripThink:
 
 
 class TestCitationFlags:
-    def test_detects_full_filename_and_stem(self):
+    def test_detects_full_filename_and_ignores_bare_stem_words(self):
         ctx = {"01_monobert_reranking_2019.pdf"}
-        corpus = ctx | {"02_dpr_dense_retrieval_2020.pdf"}
+        corpus = ctx | {"02_dpr_dense_retrieval_2020.pdf", "bert.pdf"}
 
         assert citation_flags("See 01_monobert_reranking_2019.pdf.", ctx, corpus) == {
             "cites_context_source": True,
             "cites_outside_source": False,
         }
-        assert citation_flags("According to 01_monobert_reranking_2019:", ctx, corpus) == {
+        assert citation_flags(
+            "In 01_monobert_reranking_2019.pdf, BERT is used as a reranker.", ctx, corpus
+        ) == {
             "cites_context_source": True,
             "cites_outside_source": False,
         }
@@ -44,7 +46,7 @@ class TestCitationFlags:
         ctx = {"01_monobert_reranking_2019.pdf"}
         corpus = ctx | {"02_dpr_dense_retrieval_2020.pdf"}
 
-        assert citation_flags("From 02_dpr_dense_retrieval_2020.", ctx, corpus) == {
+        assert citation_flags("From 02_dpr_dense_retrieval_2020.pdf.", ctx, corpus) == {
             "cites_context_source": False,
             "cites_outside_source": True,
         }
