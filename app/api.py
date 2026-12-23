@@ -1,11 +1,13 @@
 import json
 import os
 import tempfile
+import time
+from contextlib import asynccontextmanager
 from typing import Literal
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
@@ -13,6 +15,7 @@ from slowapi.util import get_remote_address
 from sqlalchemy import create_engine, text
 
 from app.ingest import chunk_text, clean_text, embed_and_store, extract_text, setup_db
+from app.observability import MetricsRegistry, configure_logging, sanitize_request_id
 from app.query import query, stream_query
 
 load_dotenv()
@@ -20,15 +23,69 @@ load_dotenv()
 MAX_UPLOAD_BYTES = int(os.getenv("MAX_UPLOAD_BYTES", 50 * 1024 * 1024))
 UPLOAD_CHUNK_SIZE = 1024 * 1024
 
-limiter = Limiter(key_func=get_remote_address)
-app = FastAPI(title="ArXiv RAG API")
-app.state.limiter = limiter
-app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+logger = configure_logging()
+metrics = MetricsRegistry()
 
 db_url = os.getenv("DATABASE_URL")
 if not db_url:
     raise RuntimeError("DATABASE_URL environment variable is not set")
 engine = create_engine(db_url)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    setup_db(engine)
+    yield
+
+
+limiter = Limiter(key_func=get_remote_address)
+app = FastAPI(title="ArXiv RAG API", lifespan=lifespan)
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+
+@app.middleware("http")
+async def observability_middleware(request: Request, call_next):
+    request_id = sanitize_request_id(request.headers.get("x-request-id"))
+    start = time.perf_counter()
+    try:
+        response = await call_next(request)
+    except Exception as exc:
+        latency_ms = round((time.perf_counter() - start) * 1000, 3)
+        route = request.scope.get("route")
+        route_path = getattr(route, "path", None) or request.url.path
+        if route_path != "/metrics":
+            metrics.record(route_path, 500, latency_ms)
+            logger.error(
+                "request_failed",
+                extra={
+                    "request_id": request_id,
+                    "method": request.method,
+                    "path": route_path,
+                    "status_code": 500,
+                    "latency_ms": latency_ms,
+                    "error": type(exc).__name__,
+                },
+            )
+        raise
+
+    latency_ms = round((time.perf_counter() - start) * 1000, 3)
+    route = request.scope.get("route")
+    route_path = getattr(route, "path", None) or request.url.path
+    response.headers["X-Request-ID"] = request_id
+    if route_path != "/metrics":
+        metrics.record(route_path, response.status_code, latency_ms)
+        logger.info(
+            "request_completed",
+            extra={
+                "request_id": request_id,
+                "method": request.method,
+                "path": route_path,
+                "status_code": response.status_code,
+                "latency_ms": latency_ms,
+            },
+        )
+    return response
 
 
 MAX_HISTORY_MESSAGES = 20
@@ -62,11 +119,6 @@ class QueryRequest(BaseModel):
 
 class QueryResponse(BaseModel):
     answer: str
-
-
-@app.on_event("startup")
-async def startup():
-    setup_db(engine)
 
 
 @app.post("/upload")
@@ -140,6 +192,26 @@ async def query_stream(request: Request, body: QueryRequest):
 @app.get("/health")
 async def health():
     return {"status": "ok", "model": "all-MiniLM-L6-v2"}
+
+
+@app.get("/ready")
+async def ready():
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+    except Exception as exc:
+        logger.warning("readiness_check_failed", extra={"error": type(exc).__name__})
+        return JSONResponse(
+            status_code=503,
+            content={"status": "not_ready", "database": "error"},
+        )
+    provider = os.getenv("LLM_PROVIDER", "groq").strip().lower() or "groq"
+    return {"status": "ready", "database": "ok", "provider": provider}
+
+
+@app.get("/metrics")
+async def get_metrics():
+    return metrics.snapshot()
 
 
 @app.get("/documents")
