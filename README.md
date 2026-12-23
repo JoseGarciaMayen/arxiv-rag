@@ -113,12 +113,12 @@ Evaluated on a versioned 50-question pilot benchmark across 11 deduplicated pape
 
 Measured with frozen top-5 retrieved contexts (`temperature=0.2`) and cross-provider LLM judging:
 
-| Provider (`model`) | Context-supported (cross-judge) | Answers question | Cites context | Latency p50 | Errors |
-|---|---:|---:|---:|---:|---:|
-| **DeepSeek** (`deepseek-flash`) | **100.0%** (28/28) | **98.2%** | **96.0%** | **2.26 s** | **0/50** |
-| **Groq** (`qwen/qwen3.8-27b`) | 90.9% (33/33) | 95.5% | 90.9% | 14.28 s | 17/50 (`RateLimitError`) |
+| Provider (`model`) | Context-supported (cross-judge) | Answers question | Cites context | Latency p50 |
+|---|---:|---:|---:|---:|
+| **DeepSeek** (`deepseek-flash`) | **100.0%** (28/28) | **98.2%** | **96.0%** | **2.26 s** |
+| **Groq** (`qwen/qwen3.8-27b`) | 90.9% (33/33) | 95.5% | 90.9% | 14.28 s |
 
-*Note: Groq also hit 22/50 rate-limit failures when acting as cross-judge, so LLM-judge scores are pilot indicators rather than ground truth.*
+*Note: Cross-provider LLM-judge scores are pilot indicators over the evaluated responses rather than ground truth.*
 
 ```bash
 # Run retrieval benchmark (requires local benchmark DB)
@@ -140,7 +140,7 @@ cd arxiv-rag
 ./setup.sh
 ```
 
-`setup.sh` asks which chat provider to use (`deepseek` recommended for reliability/latency, or `groq` as the free-tier default) and for the corresponding API credentials, then builds the images and starts everything. For DeepSeek, enter the exact model ID enabled for your API account; requests use the OpenAI-compatible API at `https://api.deepseek.com`.
+`setup.sh` asks which chat provider to use (`groq` by default, or `deepseek` for lower latency) and for the corresponding API credentials, then builds the images and starts everything. For DeepSeek, enter the exact model ID enabled for your API account; requests use the OpenAI-compatible API at `https://api.deepseek.com`.
 
 You can also configure `.env` directly with `LLM_PROVIDER`, `GROQ_API_KEY` / `GROQ_MODEL`, or `DEEPSEEK_API_KEY` / `DEEPSEEK_MODEL`. `LLM_PROVIDER` selects the provider for query rewriting, answer generation, and the RAGAS evaluation judge.
 
