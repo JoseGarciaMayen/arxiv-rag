@@ -168,7 +168,41 @@ To deploy your own:
 2. For the database, create a Supabase project and use its **Session pooler** connection string (works over IPv4, which the direct connection does not). The schema and indexes are created automatically on startup.
 3. Push this repo to the Space's git remote. The build runs and the demo is live.
 
-On the free tiers the Space sleeps after inactivity and Supabase pauses after a week, so a scheduled GitHub Action (`.github/workflows/keep-alive.yml`) pings the demo every few hours to keep both awake.
+On the free tiers the Space sleeps after inactivity and Supabase pauses after a week, so an external scheduled keep-alive ping wakes the demo every few hours.
+
+### Operations & Observability
+
+**Environment variables / secrets**
+
+| Variable | Required | Default | Purpose |
+|---|---|---|---|
+| `DATABASE_URL` | Yes | — | PostgreSQL/pgvector connection string (stored as a secret in cloud deployments) |
+| `LLM_PROVIDER` | No | `groq` | Active chat/judge provider (`groq` or `deepseek`) |
+| `GROQ_API_KEY` / `GROQ_MODEL` | When `groq` | `qwen/qwen3.8-27b` | Groq API secret and model ID |
+| `DEEPSEEK_API_KEY` / `DEEPSEEK_MODEL` | When `deepseek` | — | DeepSeek API secret and exact account-enabled model ID |
+| `MAX_UPLOAD_BYTES` | No | `52428800` | Streaming upload limit in bytes (50 MB) |
+| `LOG_LEVEL` | No | `INFO` | Structured JSON log level |
+
+**Probes, metrics, and logs**
+
+- `GET /health` returns liveness status (`{"status": "ok", "model": "all-MiniLM-L6-v2"}`).
+- `GET /ready` executes `SELECT 1` against PostgreSQL and returns `200` with active provider or `503` without exposing connection details.
+- `GET /metrics` returns in-memory operational counters (uptime, total/4xx/5xx requests, p50/p95 latency globally and per normalized route template). Polling `/metrics` does not increment request counts.
+- Every request emits a single-line JSON log with `timestamp`, `level`, `request_id`, `method`, `path`, `status_code`, and `latency_ms` (and echoes/sanitizes `X-Request-ID`). Request bodies and secrets are never logged.
+
+**Smoke check & teardown**
+
+```bash
+# Smoke check (local API)
+curl -fsS http://localhost:8000/health
+curl -fsS http://localhost:8000/ready
+curl -fsS http://localhost:8000/metrics
+
+# Local teardown (add -v to remove the pgdata volume)
+docker compose down -v
+```
+
+To tear down the cloud demo, pause or delete the Supabase project and pause or remove the Hugging Face Space from their respective dashboards.
 
 ---
 
@@ -181,7 +215,9 @@ On the free tiers the Space sleeps after inactivity and Supabase pauses after a 
 | `POST` | `/query/stream` | Same as `/query`, but streams the answer token by token (SSE) |
 | `GET` | `/documents` | List indexed documents with chunk counts |
 | `DELETE` | `/document/{filename}` | Remove a document and its embeddings |
-| `GET` | `/health` | Health check |
+| `GET` | `/health` | Liveness check |
+| `GET` | `/ready` | Readiness check (verifies PostgreSQL connectivity) |
+| `GET` | `/metrics` | Operational counters and p50/p95 latency by route |
 
 ---
 
@@ -234,11 +270,18 @@ Retrieval* (Manning et al., free online), chapter on ranked retrieval.
 ```
 arxiv-rag/
 ├── app/
-│   ├── api.py          # FastAPI endpoints
-│   ├── ingest.py       # PDF extraction, chunking, embedding, pgvector storage
-│   ├── query.py        # Hybrid search, RRF, reranking, LLM generation
-│   ├── evaluate.py     # RAGAS evaluation
-│   └── models.py       # Shared model instances (embedder + reranker)
+│   ├── api.py                   # FastAPI endpoints, lifespan, observability middleware
+│   ├── evaluate.py              # RAGAS evaluation
+│   ├── generation_benchmark.py  # Generation comparison helpers
+│   ├── ingest.py                # PDF extraction, chunking, embedding, atomic pgvector storage
+│   ├── llm_client.py            # Provider abstraction (Groq / DeepSeek)
+│   ├── models.py                # Shared model instances (embedder + reranker)
+│   ├── observability.py         # Structured JSON logging, X-Request-ID, metrics registry
+│   ├── query.py                 # Hybrid search (BM25 + dense), RRF, reranking, LLM generation
+│   ├── retrieval_benchmark.py   # BM25 index, RRF, rerank, and evaluation helpers
+│   └── retrieval_metrics.py     # Recall@k, MRR, nDCG@k
+├── benchmark/                   # Versioned corpus, queries, pooling judgments, experiments
+├── deploy/hf/                   # nginx and entrypoint config for Hugging Face Spaces
 ├── frontend/
 │   ├── src/
 │   │   ├── components/
@@ -250,16 +293,30 @@ arxiv-rag/
 │   ├── nginx.conf
 │   ├── Dockerfile
 │   └── package.json
+├── scripts/
+│   ├── build_retrieval_corpus.py
+│   ├── load_retrieval_benchmark_corpus.py
+│   ├── review_pooling.py
+│   ├── run_generation_benchmark.py
+│   └── run_retrieval_benchmark.py
 ├── docs/
 │   └── demo.gif
 ├── tests/
 │   ├── conftest.py
 │   ├── test_api.py
+│   ├── test_benchmark_dataset.py
+│   ├── test_generation_benchmark.py
 │   ├── test_ingest.py
-│   └── test_query.py
+│   ├── test_integration_db.py
+│   ├── test_llm_client.py
+│   ├── test_observability.py
+│   ├── test_query.py
+│   ├── test_retrieval_benchmark.py
+│   └── test_retrieval_metrics.py
 ├── .github/workflows/ci.yml
 ├── setup.sh
 ├── docker-compose.yml
 ├── Dockerfile
+├── Dockerfile.api
 └── pyproject.toml
 ```
