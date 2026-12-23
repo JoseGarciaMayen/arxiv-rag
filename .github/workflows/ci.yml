@@ -22,13 +22,47 @@ jobs:
         run: uv sync --group dev
 
       - name: Lint (ruff check)
-        run: uv run ruff check app/ tests/
+        run: uv run ruff check app/ tests/ scripts/
 
       - name: Format (ruff format)
-        run: uv run ruff format --check app/ tests/
+        run: uv run ruff format --check app/ tests/ scripts/
 
       - name: Test (pytest)
         run: uv run pytest -v
+
+  integration:
+    name: Backend — pgvector integration
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: rag
+          POSTGRES_PASSWORD: rag
+          POSTGRES_DB: arxiv
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U rag -d arxiv"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --group dev
+
+      - name: Integration tests (pgvector)
+        env:
+          INTEGRATION_DATABASE_URL: postgresql://rag:rag@localhost:5432/arxiv
+        run: uv run pytest tests/test_integration_db.py -v
 
   frontend:
     name: Frontend — typecheck & build
