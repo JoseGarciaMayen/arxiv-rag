@@ -19,10 +19,11 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends nginx \
     && rm -rf /var/lib/apt/lists/*
 
-RUN pip install uv
+RUN pip install --no-cache-dir uv
 
 # Cache models in a deterministic, world-readable location
-ENV HF_HOME=/app/.cache/huggingface
+ENV HF_HOME=/app/.cache/huggingface \
+    PYTHONUNBUFFERED=1
 
 COPY pyproject.toml uv.lock ./
 RUN uv sync --no-dev
@@ -39,5 +40,8 @@ COPY deploy/hf/start.sh /start.sh
 RUN rm -f /etc/nginx/sites-enabled/default && chmod +x /start.sh
 
 EXPOSE 7860
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=45s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7860/api/health', timeout=3)" || exit 1
 
 CMD ["/start.sh"]
